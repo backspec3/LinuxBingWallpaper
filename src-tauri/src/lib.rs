@@ -8,6 +8,15 @@ use std::time::SystemTime;
 // 保存する壁紙の最大数。通常・スポットライトの画像を合算して管理する。
 const MAX_SAVED_WALLPAPERS: usize = 20;
 
+// 両タブの表示中画像を保持し、取得と整理を直列化する。
+#[derive(Default)]
+struct WallpaperCache {
+    latest: Vec<PathBuf>,
+    archive: Vec<PathBuf>,
+}
+
+type WallpaperCacheState = tauri::async_runtime::Mutex<WallpaperCache>;
+
 struct SavedWallpaper {
     path: PathBuf,
     date: Option<String>,
@@ -28,8 +37,8 @@ fn wallpaper_date_from_filename(filename: &str) -> Option<String> {
     }
 }
 
-// アプリが保存した画像だけを対象に、撮影日が新しい20枚を残す。
-fn cleanup_old_wallpapers(wallpaper_dir: &Path) -> Result<(), String> {
+// 表示中画像を優先して残し、残りを日付順に合計20枚まで保持する。
+fn cleanup_old_wallpapers(wallpaper_dir: &Path, protected_paths: &[PathBuf]) -> Result<(), String> {
     let mut saved_wallpapers = fs::read_dir(wallpaper_dir)
         .map_err(|e| e.to_string())?
         .filter_map(Result::ok)
@@ -58,11 +67,11 @@ fn cleanup_old_wallpapers(wallpaper_dir: &Path) -> Result<(), String> {
         })
         .collect::<Vec<_>>();
 
-    // 日付が新しい順、同日の場合は更新日時が新しい順に並べる。
+    // 保護対象を先頭にし、それ以外は日付・更新日時が新しい順に並べる。
     saved_wallpapers.sort_by(|left, right| {
-        right
-            .date
-            .cmp(&left.date)
+        protected_paths.contains(&right.path)
+            .cmp(&protected_paths.contains(&left.path))
+            .then_with(|| right.date.cmp(&left.date))
             .then_with(|| right.modified.cmp(&left.modified))
     });
 
@@ -100,7 +109,8 @@ struct BingResponse {
 
 // 最新のBing壁紙を取得するコマンド
 #[tauri::command]
-async fn fetch_new_wallpapers() -> Result<Vec<Wallpaper>, String> {
+async fn fetch_new_wallpapers(state: tauri::State<'_, WallpaperCacheState>) -> Result<Vec<Wallpaper>, String> {
+    let mut cache = state.lock().await;
     // Bingの公式APIエンドポイント（直近8日分の画像、日本市場向け）
     let api_url = "https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=8&mkt=ja-JP";
     let client = reqwest::Client::new();
@@ -140,15 +150,21 @@ async fn fetch_new_wallpapers() -> Result<Vec<Wallpaper>, String> {
         });
     }
 
-    cleanup_old_wallpapers(&wallpaper_dir)?;
-    wallpapers.retain(|wallpaper| Path::new(&wallpaper.path).exists());
+    let current_paths = wallpapers.iter().map(|wallpaper| PathBuf::from(&wallpaper.path)).collect::<Vec<_>>();
+    let protected_paths = current_paths.iter()
+        .chain(cache.archive.iter())
+        .cloned()
+        .collect::<Vec<_>>();
+    cleanup_old_wallpapers(&wallpaper_dir, &protected_paths)?;
+    cache.latest = current_paths;
 
     Ok(wallpapers)
 }
 
 // スポットライトのアーカイブ壁紙を取得するコマンド
 #[tauri::command]
-async fn fetch_spotlight_wallpapers() -> Result<Vec<Wallpaper>, String> {
+async fn fetch_spotlight_wallpapers(state: tauri::State<'_, WallpaperCacheState>) -> Result<Vec<Wallpaper>, String> {
+    let mut cache = state.lock().await;
     // サードパーティのBing壁紙アーカイブAPIエンドポイント
     let archive_url = "https://bing.npanuhin.me/JP/ja.json";
     let client = reqwest::Client::new();
@@ -212,8 +228,13 @@ async fn fetch_spotlight_wallpapers() -> Result<Vec<Wallpaper>, String> {
         }
     }
 
-    cleanup_old_wallpapers(&wallpaper_dir)?;
-    wallpapers.retain(|wallpaper| Path::new(&wallpaper.path).exists());
+    let current_paths = wallpapers.iter().map(|wallpaper| PathBuf::from(&wallpaper.path)).collect::<Vec<_>>();
+    let protected_paths = current_paths.iter()
+        .chain(cache.latest.iter())
+        .cloned()
+        .collect::<Vec<_>>();
+    cleanup_old_wallpapers(&wallpaper_dir, &protected_paths)?;
+    cache.archive = current_paths;
 
     Ok(wallpapers)
 }
@@ -341,6 +362,7 @@ async fn open_wallpaper_dir() -> Result<(), String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(WallpaperCacheState::default())
         // ブラウザなどの外部リンクを開くためのプラグインを初期化
         .plugin(tauri_plugin_opener::init())
         // フロントエンドから呼び出せるコマンドを登録
@@ -356,7 +378,53 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::wallpaper_date_from_filename;
+    use super::{cleanup_old_wallpapers, wallpaper_date_from_filename};
+    use std::{fs, path::PathBuf, time::{SystemTime, UNIX_EPOCH}};
+
+    #[test]
+    fn cleanup_preserves_both_tabs_and_limits_cache_to_twenty() {
+        let unique = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("bing-cache-{}-{unique}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let archive = (1..=8).map(|day| dir.join(format!("bing_archive_202401{day:02}.jpg"))).collect::<Vec<PathBuf>>();
+        let latest = (1..=8).map(|day| dir.join(format!("bing_wallpaper_202611{day:02}.jpg"))).collect::<Vec<PathBuf>>();
+        let old = (1..=20).map(|day| dir.join(format!("bing_archive_202610{day:02}.jpg"))).collect::<Vec<PathBuf>>();
+        let protected = archive.iter().chain(latest.iter()).cloned().collect::<Vec<_>>();
+        for path in protected.iter().chain(old.iter()) {
+            fs::write(path, b"test").unwrap();
+        }
+        let unrelated = dir.join("personal.jpg");
+        fs::write(&unrelated, b"keep").unwrap();
+        cleanup_old_wallpapers(&dir, &protected).unwrap();
+        assert!(protected.iter().all(|path| path.exists()));
+        assert!(old[..16].iter().all(|path| !path.exists()));
+        assert!(old[16..].iter().all(|path| path.exists()));
+        assert!(unrelated.exists());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 21);
+        // アーカイブを再取得した場合、前回分は整理対象になる。
+        let replacement = dir.join("bing_archive_20230101.jpg");
+        fs::write(&replacement, b"test").unwrap();
+        let next = latest.into_iter().chain([replacement.clone()]).collect::<Vec<_>>();
+        cleanup_old_wallpapers(&dir, &next).unwrap();
+        assert!(next.iter().all(|path| path.exists()));
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 21);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn cleanup_without_protection_keeps_newest_twenty() {
+        let unique = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("bing-unprotected-{}-{unique}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        for day in 1..=22 {
+            fs::write(dir.join(format!("bing_wallpaper_202610{day:02}.jpg")), b"test").unwrap();
+        }
+        cleanup_old_wallpapers(&dir, &[]).unwrap();
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 20);
+        assert!(!dir.join("bing_wallpaper_20261001.jpg").exists());
+        assert!(dir.join("bing_wallpaper_20261022.jpg").exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn extracts_dates_from_managed_wallpaper_filenames() {

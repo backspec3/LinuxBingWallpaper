@@ -41,7 +41,7 @@ const resources = {
   },
   ja: {
     translation: {
-      "title": "Linux Bing 壁紙",
+      "title": "Linux Bing Wallpaper",
       "current_selection": "現在の選択",
       "select_wallpaper": "壁紙を選択してください",
       "title_not_selected": "タイトル: 未選択",

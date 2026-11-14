@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import { RefreshCw, Monitor, Settings2, Folder, Languages } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import "./App.css";
@@ -87,7 +87,7 @@ function App() {
           <h2 className="text-sm font-semibold text-blue-400 mb-3 w-full text-left">{t("current_selection")}</h2>
           <div className="w-full aspect-video bg-[#2d2d2d] rounded-lg border-2 border-[#404040] overflow-hidden mb-3 flex items-center justify-center">
             {selectedWallpaper ? (
-              <img src={selectedWallpaper.url} alt={selectedWallpaper.title} className="w-full h-full object-cover" />
+              <img src={convertFileSrc(selectedWallpaper.path)} alt={selectedWallpaper.title} className="w-full h-full object-cover" />
             ) : (
               <span className="text-gray-400 text-sm">{t("select_wallpaper")}</span>
             )}
@@ -191,7 +191,7 @@ function App() {
                 >
                   <div className="aspect-video overflow-hidden">
                     <img
-                      src={wp.url}
+                      src={convertFileSrc(wp.path)}
                       alt={wp.title}
                       className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
                       loading="lazy"
