@@ -239,16 +239,96 @@ async fn fetch_spotlight_wallpapers(state: tauri::State<'_, WallpaperCacheState>
     Ok(wallpapers)
 }
 
-// 選択した壁紙をデスクトップの背景として設定するコマンド
+// KawaraWM の設定ファイルの場所。KawaraWM 本体と同じ順で探す。
+fn kawarawm_config_path() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("KAWARAWM_CONFIG") {
+        return Some(PathBuf::from(path));
+    }
+    std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| dirs::home_dir().map(|home| home.join(".config")))
+        .map(|config| config.join("kawarawm").join("config.toml"))
+}
+
+// KawaraWM の [appearance] wallpaper だけを書き換える。コメントや他の設定は残す。
+fn set_kawarawm_wallpaper(path: &str) -> Result<(), String> {
+    let config_file = kawarawm_config_path().ok_or("KawaraWM config path not found")?;
+    write_kawarawm_wallpaper(&config_file, path)
+}
+
+fn write_kawarawm_wallpaper(config_file: &Path, path: &str) -> Result<(), String> {
+    let source = match fs::read_to_string(&config_file) {
+        Ok(source) => source,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(format!("{}: {}", config_file.display(), error)),
+    };
+    let mut document = source
+        .parse::<toml_edit::DocumentMut>()
+        .map_err(|e| format!("{}: {}", config_file.display(), e))?;
+
+    let appearance = &mut document["appearance"];
+    if appearance.is_none() {
+        *appearance = toml_edit::Item::Table(toml_edit::Table::new());
+    }
+    let appearance = appearance
+        .as_table_like_mut()
+        .ok_or("Invalid [appearance] table in KawaraWM config")?;
+    match appearance.get_mut("wallpaper") {
+        // 既にあれば値だけを差し替え、直前のコメントや行末コメントを残す
+        Some(item) => {
+            let decor = item.as_value().map(|value| value.decor().clone());
+            *item = toml_edit::value(path);
+            if let (Some(decor), Some(value)) = (decor, item.as_value_mut()) {
+                *value.decor_mut() = decor;
+            }
+        }
+        None => {
+            appearance.insert("wallpaper", toml_edit::value(path));
+        }
+    }
+
+    // 書きかけのファイルを KawaraWM が読まないよう、一時ファイルに書いてから置き換える
+    if let Some(dir) = config_file.parent() {
+        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let mut temp = config_file.as_os_str().to_os_string();
+    temp.push(format!(".bingwallpaper-{}", std::process::id()));
+    let temp = PathBuf::from(temp);
+    let result = write_private_file(&temp, document.to_string().as_bytes())
+        .and_then(|_| fs::rename(&temp, config_file));
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result.map_err(|e| format!("{}: {}", config_file.display(), e))
+}
+
+// KawaraWM と同じく、本人だけが読み書きできる権限で作る
+fn write_private_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+// 選択した壁紙をデスクトップの背景として設定するコマンド。
+// 反映に追加の操作が必要な環境では、その内容を表す文字列を返す。
 #[tauri::command]
-fn set_wallpaper(path: String, mut env: String) -> Result<(), String> {
+fn set_wallpaper(path: String, mut env: String) -> Result<String, String> {
     // デスクトップ環境が「自動検出」の場合の処理
     if env == "auto_detect" {
         // 環境変数から現在のデスクトップ環境を推測
         let xdg = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default().to_lowercase();
         let desktop_session = std::env::var("DESKTOP_SESSION").unwrap_or_default().to_lowercase();
-        
-        if xdg.contains("gnome") || desktop_session.contains("gnome") {
+
+        if xdg.contains("kawarawm") || desktop_session.contains("kawarawm") {
+            env = "kawarawm".to_string();
+        } else if xdg.contains("gnome") || desktop_session.contains("gnome") {
             env = "gnome".to_string();
         } else if xdg.contains("kde") || xdg.contains("plasma") || desktop_session.contains("plasma") {
             env = "kde".to_string();
@@ -322,6 +402,11 @@ fn set_wallpaper(path: String, mut env: String) -> Result<(), String> {
                  return Err("COSMIC config not found".to_string());
             }
         },
+        "kawarawm" => {
+            // KawaraWM：設定ファイルを書き換える。KawaraWM が保存を検知して反映する（古い版では Super+Alt+R が必要）
+            set_kawarawm_wallpaper(&path)?;
+            return Ok("kawarawm_reload".to_string());
+        },
         _ => { 
             // その他の環境（フォールバック）：汎用的な画像ビューア「feh」を使用して背景を設定
             let _ = Command::new("feh")
@@ -331,7 +416,7 @@ fn set_wallpaper(path: String, mut env: String) -> Result<(), String> {
         }
     }
     
-    Ok(())
+    Ok("done".to_string())
 }
 
 // 壁紙が保存されているフォルダを開くコマンド
@@ -378,7 +463,7 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{cleanup_old_wallpapers, wallpaper_date_from_filename};
+    use super::{cleanup_old_wallpapers, wallpaper_date_from_filename, write_kawarawm_wallpaper};
     use std::{fs, path::PathBuf, time::{SystemTime, UNIX_EPOCH}};
 
     #[test]
@@ -440,5 +525,33 @@ mod tests {
             wallpaper_date_from_filename("bing_archive_unknown.jpg"),
             None
         );
+    }
+
+    #[test]
+    fn kawarawm_keeps_comments_and_other_settings() {
+        let dir = std::env::temp_dir().join(format!("bingwall-kawara-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let config = dir.join("config.toml");
+        fs::write(
+            &config,
+            "# comment\n[general]\ngap = 4\n\n[appearance]\n# wallpaper_mode = \"fill\"\nwallpaper = \"/old.jpg\"\nborder_width = 3\n",
+        )
+        .unwrap();
+
+        write_kawarawm_wallpaper(&config, "/new path/画像.jpg").unwrap();
+        let text = fs::read_to_string(&config).unwrap();
+        assert!(text.contains("# comment"));
+        assert!(text.contains("gap = 4"));
+        assert!(text.contains("# wallpaper_mode = \"fill\""));
+        assert!(text.contains("wallpaper = \"/new path/画像.jpg\""));
+        assert!(text.contains("border_width = 3"));
+        assert!(!text.contains("/old.jpg"));
+
+        // 設定ファイルがなければ [appearance] ごと作る
+        let fresh = dir.join("sub").join("config.toml");
+        write_kawarawm_wallpaper(&fresh, "/a.jpg").unwrap();
+        assert_eq!(fs::read_to_string(&fresh).unwrap(), "[appearance]\nwallpaper = \"/a.jpg\"\n");
+
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

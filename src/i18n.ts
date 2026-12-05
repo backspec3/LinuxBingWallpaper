@@ -22,6 +22,7 @@ const resources = {
       "error": "Error: {{error}}",
       "setting_wallpaper": "Setting wallpaper...",
       "wallpaper_set_success": "✅ Wallpaper set successfully!",
+      "wallpaper_set_kawarawm": "✅ Saved to the KawaraWM config. If the wallpaper does not change, press Super+Alt+R.",
       "failed_to_set": "❌ Failed to set wallpaper: {{error}}",
       "failed_to_open": "❌ Failed to open folder: {{error}}",
       "tabs": {
@@ -34,6 +35,7 @@ const resources = {
         "kde": "KDE Plasma",
         "xfce": "XFCE",
         "cosmic": "COSMIC",
+        "kawarawm": "KawaraWM",
         "other": "Other (feh)"
       },
       "language": "Language"
@@ -58,6 +60,7 @@ const resources = {
       "error": "エラー: {{error}}",
       "setting_wallpaper": "壁紙を設定中...",
       "wallpaper_set_success": "✅ 壁紙の設定が完了しました！",
+      "wallpaper_set_kawarawm": "✅ KawaraWM の設定に保存しました。壁紙が変わらないときは Super+Alt+R を押してください。",
       "failed_to_set": "❌ 壁紙の設定に失敗しました: {{error}}",
       "failed_to_open": "❌ フォルダを開けませんでした: {{error}}",
       "tabs": {
@@ -70,6 +73,7 @@ const resources = {
         "kde": "KDE Plasma",
         "xfce": "XFCE",
         "cosmic": "COSMIC",
+        "kawarawm": "KawaraWM",
         "other": "その他 (feh)"
       },
       "language": "言語"

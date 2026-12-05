@@ -27,4 +27,5 @@ dirs = "6.0.0"
 tokio = { version = "1.52.1", features = ["fs", "io-util"] }
 rand = "0.10.1"
 regex = "1.12.3"
+toml_edit = "0.25"
 

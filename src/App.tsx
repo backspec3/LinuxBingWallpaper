@@ -12,7 +12,7 @@ type Wallpaper = {
   url: string;
 };
 
-type DesktopEnv = "auto_detect" | "gnome" | "kde" | "xfce" | "cosmic" | "other";
+type DesktopEnv = "auto_detect" | "gnome" | "kde" | "xfce" | "cosmic" | "kawarawm" | "other";
 
 function App() {
   const { t, i18n } = useTranslation();
@@ -52,8 +52,8 @@ function App() {
     try {
       setIsLoading(true);
       setStatusMsg(t("setting_wallpaper"));
-      await invoke("set_wallpaper", { path: selectedWallpaper.path, env: desktopEnv });
-      setStatusMsg(t("wallpaper_set_success"));
+      const result = await invoke<string>("set_wallpaper", { path: selectedWallpaper.path, env: desktopEnv });
+      setStatusMsg(t(result === "kawarawm_reload" ? "wallpaper_set_kawarawm" : "wallpaper_set_success"));
     } catch (error) {
       setStatusMsg(t("failed_to_set", { error }));
     } finally {
@@ -148,6 +148,7 @@ function App() {
               <option value="kde" className="bg-[#1e1e1e] text-white">{t("de.kde")}</option>
               <option value="xfce" className="bg-[#1e1e1e] text-white">{t("de.xfce")}</option>
               <option value="cosmic" className="bg-[#1e1e1e] text-white">{t("de.cosmic")}</option>
+              <option value="kawarawm" className="bg-[#1e1e1e] text-white">{t("de.kawarawm")}</option>
               <option value="other" className="bg-[#1e1e1e] text-white">{t("de.other")}</option>
             </select>
           </label>

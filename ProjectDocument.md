@@ -59,6 +59,7 @@ pub struct Wallpaper {
 - **KDE Plasma**: `plasma-apply-wallpaperimage` コマンドを使用します。
 - **XFCE**: `xfconf-query` コマンドを使用し、現在のプロパティリストから `last-image` を含むキーを検索してパスを上書きします。
 - **COSMIC**: `~/.config/cosmic/com.system76.CosmicBackground/v1/all` の設定ファイルを直接パース・書き換えし、`killall -HUP cosmic-bg` でリロードさせます。
+- **KawaraWM**: `~/.config/kawarawm/config.toml`（`KAWARAWM_CONFIG` や `XDG_CONFIG_HOME` があればそちら）の `[appearance]` にある `wallpaper` だけを `toml_edit` で書き換えます。コメントや他の設定は残ります。KawaraWM は保存された設定ファイルを自動で読み込み直します。この仕組みがない古い KawaraWM では Super+Alt+R が必要なため、画面にはその案内も表示します。自動検出では `XDG_CURRENT_DESKTOP` または `DESKTOP_SESSION` に `kawarawm` を含むかで判定します。
 - **Other (その他)**: `feh` コマンドの `--bg-scale` オプションを使用してフォールバック対応します。
 
 ### 3. 多言語対応 (i18n)
